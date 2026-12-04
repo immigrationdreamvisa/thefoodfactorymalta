@@ -20,7 +20,6 @@ import {
   Minimize2,
   Printer,
   Sparkles,
-  HelpCircle,
   Clock,
   ArrowRight
 } from 'lucide-react';
@@ -108,11 +107,10 @@ const DEMO_OFFER_DATA: OfferData = {
 
 export const OfferVerification: React.FC<OfferVerificationProps> = ({
   companyId = '6b07dee11eea00daa8257a35',
-  apiUrl = 'https://offer-letter-app-one.vercel.app/api/v1/public/offers',
+  apiUrl = 'https://offer-letter-app.onrender.com/api/v1/public/offers',
   initialReference = '',
   className = '',
   onVerified,
-  onBack,
 }) => {
   const [referenceInput, setReferenceInput] = useState<string>(initialReference.toUpperCase().trim());
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -120,10 +118,18 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
   const [offerData, setOfferData] = useState<OfferData | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'preview' | 'details'>('preview');
 
   const inputRef = useRef<HTMLInputElement>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const trimmed = initialReference.trim().toUpperCase();
+    if (trimmed) {
+      setReferenceInput(trimmed);
+      executeSearch(trimmed);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialReference]);
 
   // Normalize input: uppercase and trimmed
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -147,7 +153,11 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
     setIsLoading(true);
     setErrorMessage(null);
 
-    const targetUrl = `${apiUrl}?companyId=${encodeURIComponent(companyId)}&reference=${encodeURIComponent(cleanRef)}`;
+    const normalizedBase = apiUrl.replace(/\/+$/, '');
+    const endpointUrl = normalizedBase.endsWith('/api/v1/public/offers')
+      ? normalizedBase
+      : `${normalizedBase}/api/v1/public/offers`;
+    const targetUrl = `${endpointUrl}?companyId=${encodeURIComponent(companyId)}&reference=${encodeURIComponent(cleanRef)}`;
 
     try {
       const response = await fetch(targetUrl, {
@@ -352,49 +362,14 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
               ) : (
                 <>
                   <ShieldCheck className="w-5 h-5 text-emerald-400" />
-                  <span>Verify / Search</span>
+                  <span>Verify Reference</span>
                 </>
               )}
             </button>
           </div>
 
-          {/* Quick-test reference chip & helper */}
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800/60">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="font-medium text-slate-600 dark:text-slate-300">Quick Test Reference:</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setReferenceInput('OFF-2026-CZY9LD');
-                  executeSearch('OFF-2026-CZY9LD');
-                }}
-                className="font-mono bg-slate-100 dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 hover:underline px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1 font-semibold"
-              >
-                OFF-2026-CZY9LD
-                <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
 
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={handleLoadDemo}
-                className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-300 font-medium transition"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                <span>Load Sample Record</span>
-              </button>
-              {offerData && (
-                <button
-                  type="button"
-                  onClick={handleReset}
-                  className="text-slate-500 hover:text-rose-600 transition"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-          </div>
+
         </form>
       </div>
 
@@ -434,14 +409,7 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
                   <RefreshCw className="w-3.5 h-3.5" />
                   Try Again
                 </button>
-                <button
-                  type="button"
-                  onClick={handleLoadDemo}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 rounded-lg text-xs font-semibold hover:bg-rose-100 transition"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                  Preview Demo Data
-                </button>
+
               </div>
             </div>
           </div>
@@ -542,7 +510,7 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
                       className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm hover:shadow transition"
                     >
                       <Download className="w-4 h-4" />
-                      <span>Direct Download</span>
+                      <span>{isPdfFile(offerData.file) ? 'Open / Download PDF' : 'Open / Download Document'}</span>
                     </a>
                   )}
                 </div>
@@ -670,25 +638,26 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
 
                 {/* Embedded Document Frame / Image / Fallback */}
                 <div
-                  className={`relative rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-900/5 dark:bg-slate-950 overflow-hidden transition-all ${
-                    isFullscreen ? 'h-[85vh]' : 'h-[620px]'
-                  }`}
+                  className={`relative rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-900/5 dark:bg-slate-950 overflow-hidden transition-all ${isFullscreen ? 'h-[85vh]' : 'min-h-[600px]'
+                    }`}
                 >
                   {offerData.file?.url ? (
                     isPdfFile(offerData.file) ? (
                       /* PDF Embedded Iframe */
                       <iframe
                         src={offerData.file.url}
-                        className="w-full h-full rounded-xl border-0 bg-white"
+                        className={`w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white ${isFullscreen ? 'h-[85vh]' : 'h-[600px]'
+                          }`}
                         title="Offer Letter PDF Preview"
                       />
                     ) : isImageFile(offerData.file) ? (
                       /* Image Document Preview */
-                      <div className="w-full h-full flex items-center justify-center p-4 overflow-auto bg-slate-900/20">
+                      <div className="w-full h-full flex items-center justify-center p-4 overflow-auto bg-slate-900/5 dark:bg-slate-900/40">
                         <img
                           src={offerData.file.url}
-                          alt="Offer Document Preview"
-                          className="max-h-full max-w-full object-contain mx-auto rounded-xl shadow-lg border border-slate-200 dark:border-slate-800"
+                          alt="Offer Document"
+                          className={`object-contain mx-auto rounded-xl shadow border border-slate-200 dark:border-slate-800 ${isFullscreen ? 'max-h-[80vh]' : 'max-h-[600px]'
+                            }`}
                         />
                       </div>
                     ) : (
