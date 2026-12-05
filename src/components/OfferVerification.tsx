@@ -3,25 +3,17 @@ import {
   Search,
   CheckCircle2,
   AlertCircle,
-  FileText,
   Building2,
   Calendar,
   Mail,
   Phone,
-  ExternalLink,
-  Download,
   Copy,
   Check,
   RefreshCw,
   ShieldCheck,
   FileCheck,
-  Eye,
-  Maximize2,
-  Minimize2,
-  Printer,
-  Sparkles,
   Clock,
-  ArrowRight
+  Loader2,
 } from 'lucide-react';
 
 export interface OfferCompany {
@@ -84,27 +76,6 @@ export interface OfferVerificationProps {
   onBack?: () => void;
 }
 
-// Sample fallback data strictly adhering to prompt specification for instant testing or offline demo
-const DEMO_OFFER_DATA: OfferData = {
-  _id: '6745678abcdef0123456789a',
-  reference: 'OFF-2026-CZY9LD',
-  status: 'Approved',
-  company: {
-    _id: '6b07c98761b41eefbc686346',
-    name: 'Dream Visa Immigration',
-    email: 'hr@dreamvisa.com',
-    phone: '+1 555-0199',
-  },
-  file: {
-    url: 'https://raw.githubusercontent.com/mozilla/pdf.js/master/web/compressed.tracemonkey-pldi-09.pdf',
-    originalName: 'Official_Offer_Letter.pdf',
-    size: 184500,
-    format: 'pdf',
-  },
-  notes: 'Verified official record',
-  createdAt: '2026-11-26T05:30:00.000Z',
-};
-
 export const OfferVerification: React.FC<OfferVerificationProps> = ({
   companyId = '6b07dee11eea00daa8257a35',
   apiUrl = 'https://offer-letter-app.onrender.com/api/v1/public/offers',
@@ -117,10 +88,10 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [offerData, setOfferData] = useState<OfferData | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
-  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [imageLoadFailed, setImageLoadFailed] = useState<boolean>(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
-  const viewerRef = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const trimmed = initialReference.trim().toUpperCase();
@@ -128,13 +99,15 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
       setReferenceInput(trimmed);
       executeSearch(trimmed);
     }
+    return () => {
+      abortControllerRef.current?.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialReference]);
 
   // Normalize input: uppercase and trimmed
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawVal = e.target.value;
-    // Keep it clean and automatically convert to uppercase
     const cleaned = rawVal.toUpperCase().replace(/\s+/g, '');
     setReferenceInput(cleaned);
     if (errorMessage) {
@@ -150,8 +123,13 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
       return;
     }
 
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setIsLoading(true);
     setErrorMessage(null);
+    setImageLoadFailed(false);
 
     const normalizedBase = apiUrl.replace(/\/+$/, '');
     const endpointUrl = normalizedBase.endsWith('/api/v1/public/offers')
@@ -165,6 +143,7 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
         headers: {
           Accept: 'application/json',
         },
+        signal: controller.signal,
       });
 
       const jsonResult: OfferApiResponse = await response.json().catch(() => ({
@@ -179,18 +158,23 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
         const errorMsg =
           jsonResult.message ||
           (response.status === 404
-            ? `Offer reference "${cleanRef}" not found in official registry.`
-            : 'Verification request failed. Please check the reference and try again.');
+            ? `Offer reference "${cleanRef}" not found in the official registry.`
+            : 'Verification request failed. Please check the reference number and try again.');
         setErrorMessage(errorMsg);
         setOfferData(null);
       }
-    } catch {
-      // In sandbox environments, network calls to outside hosts may fail. Provide graceful handling and preview
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
       setErrorMessage(
-        `Unable to connect to verification server. You can click "Load Spec Demo Record" below to preview with the official reference (OFF-2026-CZY9LD).`
+        'Unable to connect to the verification server. Please check your connection and try again.'
       );
+      setOfferData(null);
     } finally {
-      setIsLoading(false);
+      if (abortControllerRef.current === controller) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -206,22 +190,14 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
     setTimeout(() => setCopied(false), 2500);
   };
 
-  const handleLoadDemo = () => {
-    setReferenceInput('OFF-2026-CZY9LD');
-    setErrorMessage(null);
-    setOfferData(DEMO_OFFER_DATA);
-    onVerified?.(DEMO_OFFER_DATA);
-  };
-
   const handleReset = () => {
+    abortControllerRef.current?.abort();
+    setIsLoading(false);
     setReferenceInput('');
     setOfferData(null);
     setErrorMessage(null);
+    setImageLoadFailed(false);
     inputRef.current?.focus();
-  };
-
-  const handlePrint = () => {
-    window.print();
   };
 
   // Helper file format checks
@@ -243,14 +219,6 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
       imageExtensions.includes(format) ||
       imageExtensions.some(ext => url.endsWith(`.${ext}`) || url.includes(`.${ext}?`) || orig.endsWith(`.${ext}`))
     );
-  };
-
-  const formatFileSize = (bytes?: number): string => {
-    if (!bytes || bytes <= 0) return 'Standard PDF';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
   };
 
   const formatDate = (isoString?: string): string => {
@@ -352,11 +320,11 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
             <button
               type="submit"
               disabled={isLoading || !referenceInput.trim()}
-              className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-slate-900 hover:bg-slate-800 text-white dark:bg-indigo-600 dark:hover:bg-indigo-500 font-semibold text-sm sm:text-base rounded-xl shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed transition transform active:scale-[0.99]"
+              className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-slate-900 hover:bg-slate-800 text-white dark:bg-indigo-600 dark:hover:bg-indigo-500 font-semibold text-sm sm:text-base rounded-xl shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed transition transform active:scale-[0.99] cursor-pointer"
             >
               {isLoading ? (
                 <>
-                  <RefreshCw className="w-4 h-4 animate-spin text-white" />
+                  <Loader2 className="w-4 h-4 animate-spin text-white" />
                   <span>Verifying...</span>
                 </>
               ) : (
@@ -367,49 +335,67 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
               )}
             </button>
           </div>
-
-
-
         </form>
       </div>
 
-      {/* Loading Skeleton State */}
+      {/* Loading State */}
       {isLoading && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-8 border border-slate-200 dark:border-slate-800 shadow-md animate-pulse space-y-6">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-            <div className="space-y-2">
-              <div className="h-6 w-48 bg-slate-200 dark:bg-slate-800 rounded"></div>
-              <div className="h-4 w-32 bg-slate-100 dark:bg-slate-800 rounded"></div>
+        <div
+          role="status"
+          aria-live="polite"
+          className="bg-white dark:bg-slate-900 rounded-2xl p-8 border border-slate-200 dark:border-slate-800 shadow-md space-y-6"
+        >
+          <div className="flex items-center justify-center gap-3 py-2 text-indigo-600 dark:text-indigo-400">
+            <Loader2 className="w-6 h-6 animate-spin" />
+            <span className="text-sm font-semibold tracking-wide">
+              Looking up official offer record...
+            </span>
+          </div>
+          <div className="animate-pulse space-y-6">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+              <div className="space-y-2">
+                <div className="h-6 w-48 bg-slate-200 dark:bg-slate-800 rounded"></div>
+                <div className="h-4 w-32 bg-slate-100 dark:bg-slate-800 rounded"></div>
+              </div>
+              <div className="h-8 w-28 bg-slate-200 dark:bg-slate-800 rounded-full"></div>
             </div>
-            <div className="h-8 w-28 bg-slate-200 dark:bg-slate-800 rounded-full"></div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+              <div className="h-16 bg-slate-100 dark:bg-slate-800 rounded-xl"></div>
+              <div className="h-16 bg-slate-100 dark:bg-slate-800 rounded-xl"></div>
+              <div className="h-16 bg-slate-100 dark:bg-slate-800 rounded-xl"></div>
+            </div>
+            <div className="h-96 bg-slate-100 dark:bg-slate-800 rounded-xl"></div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
-            <div className="h-16 bg-slate-100 dark:bg-slate-800 rounded-xl"></div>
-            <div className="h-16 bg-slate-100 dark:bg-slate-800 rounded-xl"></div>
-            <div className="h-16 bg-slate-100 dark:bg-slate-800 rounded-xl"></div>
-          </div>
-          <div className="h-96 bg-slate-100 dark:bg-slate-800 rounded-xl"></div>
         </div>
       )}
 
       {/* Error & Warning Alert Banner */}
       {!isLoading && errorMessage && (
-        <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 rounded-2xl p-6 mb-8 text-rose-900 dark:text-rose-200 shadow-sm animate-in fade-in duration-300">
+        <div
+          role="alert"
+          className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 rounded-2xl p-6 mb-8 text-rose-900 dark:text-rose-200 shadow-sm"
+        >
           <div className="flex items-start gap-3">
             <AlertCircle className="w-6 h-6 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
             <div className="flex-1">
-              <h3 className="font-semibold text-base mb-1">Lookup Alert</h3>
+              <h3 className="font-semibold text-base mb-1">Verification Alert</h3>
               <p className="text-sm opacity-90 leading-relaxed mb-3">{errorMessage}</p>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 flex-wrap">
                 <button
                   type="button"
                   onClick={() => executeSearch(referenceInput)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-600 text-white rounded-lg text-xs font-semibold hover:bg-rose-700 transition"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-600 text-white rounded-lg text-xs font-semibold hover:bg-rose-700 transition cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   Try Again
                 </button>
-
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-lg text-xs font-semibold hover:bg-rose-100 dark:hover:bg-rose-900/40 transition cursor-pointer"
+                >
+                  Clear Search
+                </button>
               </div>
             </div>
           </div>
@@ -439,8 +425,8 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
               <p className="text-xs text-slate-500 dark:text-slate-400">Our system matches the cryptographic record against the cloud ledger.</p>
             </div>
             <div className="p-4 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 shadow-xs">
-              <div className="text-indigo-600 dark:text-indigo-400 font-bold text-sm mb-1">03. Review & Save</div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">View official company metadata, PDF/Image preview, and download.</p>
+              <div className="text-indigo-600 dark:text-indigo-400 font-bold text-sm mb-1">03. Review Record</div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">View official issuing entity details and embedded PDF or image preview.</p>
             </div>
           </div>
         </div>
@@ -448,268 +434,114 @@ export const OfferVerification: React.FC<OfferVerificationProps> = ({
 
       {/* Verified Offer Letter Result Card (Upon Success) */}
       {!isLoading && offerData && (
-        <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
-          {/* Main Verification Certificate Header */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-            {/* Top Accent Ribbon */}
-            <div className="h-2 bg-gradient-to-r from-emerald-500 via-teal-500 to-indigo-600" />
+        <div className="space-y-6">
+          {/* Card 1: Clean Verification Header & Issuing Entity */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div className="h-1.5 bg-gradient-to-r from-emerald-500 via-teal-500 to-indigo-600" />
 
-            <div className="p-6 sm:p-8">
-              {/* Header Badges & Actions */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-100 dark:border-slate-800">
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                      <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                      AUTHENTICATED RECORD
-                    </span>
-                    {getStatusBadge(offerData.status)}
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <h2 className="text-2xl sm:text-3xl font-extrabold font-mono tracking-tight text-slate-900 dark:text-white">
-                      {offerData.reference}
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={handleCopyReference}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-                      title="Copy reference number"
-                    >
-                      {copied ? (
-                        <Check className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-                      ) : (
-                        <Copy className="w-5 h-5" />
-                      )}
-                    </button>
-                    {copied && (
-                      <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
-                        Copied!
-                      </span>
-                    )}
-                  </div>
+            <div className="p-6 sm:p-8 space-y-6">
+              {/* Header: Verified Badge, Status Pill, Issue Date, Reference */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    VERIFIED RECORD
+                  </span>
+                  {getStatusBadge(offerData.status)}
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                    <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                    Issued: {formatDate(offerData.createdAt)}
+                  </span>
                 </div>
 
-                {/* Right Quick Action Buttons */}
-                <div className="flex items-center gap-2.5 flex-wrap">
+                <div className="flex items-center gap-3">
+                  <h2 className="text-2xl sm:text-3xl font-extrabold font-mono tracking-tight text-slate-900 dark:text-white">
+                    {offerData.reference}
+                  </h2>
                   <button
                     type="button"
-                    onClick={handlePrint}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition"
+                    onClick={handleCopyReference}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                    title="Copy reference number"
                   >
-                    <Printer className="w-4 h-4" />
-                    <span>Print Sheet</span>
+                    {copied ? (
+                      <Check className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <Copy className="w-5 h-5" />
+                    )}
                   </button>
-
-                  {offerData.file?.url && (
-                    <a
-                      href={offerData.file.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      download={offerData.file.originalName || 'Offer_Letter'}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm hover:shadow transition"
-                    >
-                      <Download className="w-4 h-4" />
-                      <span>{isPdfFile(offerData.file) ? 'Open / Download PDF' : 'Open / Download Document'}</span>
-                    </a>
+                  {copied && (
+                    <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                      Copied!
+                    </span>
                   )}
                 </div>
               </div>
 
-              {/* Metadata Grid: Company, Date, File */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 py-6 border-b border-slate-100 dark:border-slate-800">
-                {/* Company Details */}
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5" />
-                    Issuing Authority
-                  </div>
-                  <div className="font-bold text-slate-900 dark:text-slate-100 text-base">
-                    {offerData.company?.name || 'Company Name Not Specified'}
-                  </div>
-                  {offerData.company?.email && (
-                    <div className="text-xs text-slate-600 dark:text-slate-400 flex items-center gap-2">
-                      <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              {/* Clean Issuing Entity Panel */}
+              <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 p-4 sm:p-5 space-y-2">
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
+                  <Building2 className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
+                  <span>Issuing Entity</span>
+                </div>
+                <div className="font-bold text-slate-900 dark:text-slate-100 text-base sm:text-lg tracking-tight uppercase">
+                  {offerData.company?.name || 'Issuing Authority'}
+                </div>
+                {(offerData.company?.email || offerData.company?.phone) && (
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1 text-xs text-slate-600 dark:text-slate-400">
+                    {offerData.company?.email && (
                       <a
                         href={`mailto:${offerData.company.email}`}
-                        className="hover:text-indigo-600 dark:hover:text-indigo-400 truncate underline"
+                        className="inline-flex items-center gap-1.5 hover:text-indigo-600 dark:hover:text-indigo-400 transition"
                       >
-                        {offerData.company.email}
+                        <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>{offerData.company.email}</span>
                       </a>
-                    </div>
-                  )}
-                  {offerData.company?.phone && (
-                    <div className="text-xs text-slate-600 dark:text-slate-400 flex items-center gap-2">
-                      <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    )}
+                    {offerData.company?.phone && (
                       <a
                         href={`tel:${offerData.company.phone}`}
-                        className="hover:text-indigo-600 dark:hover:text-indigo-400"
+                        className="inline-flex items-center gap-1.5 hover:text-indigo-600 dark:hover:text-indigo-400 transition"
                       >
-                        {offerData.company.phone}
-                      </a>
-                    </div>
-                  )}
-                </div>
-
-                {/* Timeline / Record Details */}
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5" />
-                    Date & Registry Timestamp
-                  </div>
-                  <div className="font-semibold text-slate-900 dark:text-slate-100 text-sm">
-                    {formatDate(offerData.createdAt)}
-                  </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
-                    System Record ID:{' '}
-                    <span className="font-mono font-medium text-slate-700 dark:text-slate-300">
-                      {offerData._id ? `${offerData._id.slice(0, 10)}...` : 'N/A'}
-                    </span>
-                  </div>
-                  {offerData.notes && (
-                    <div className="text-xs text-slate-600 dark:text-slate-400 mt-1 italic bg-slate-50 dark:bg-slate-800/80 p-2 rounded-lg border border-slate-100 dark:border-slate-800">
-                      "{offerData.notes}"
-                    </div>
-                  )}
-                </div>
-
-                {/* Document File Summary */}
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5" />
-                    Document Attachment
-                  </div>
-                  <div className="font-semibold text-slate-900 dark:text-slate-100 text-sm truncate" title={offerData.file?.originalName}>
-                    {offerData.file?.originalName || 'Official_Document'}
-                  </div>
-                  <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono uppercase font-bold text-[11px]">
-                      {offerData.file?.format || (isPdfFile(offerData.file) ? 'PDF' : 'IMAGE')}
-                    </span>
-                    <span>•</span>
-                    <span>{formatFileSize(offerData.file?.size)}</span>
-                  </div>
-                  <div className="pt-1">
-                    <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium inline-flex items-center gap-1">
-                      <Check className="w-3 h-3" />
-                      Tamper-proof digital seal
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Document Viewer Section */}
-              <div className="pt-6" ref={viewerRef}>
-                <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                      <Eye className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                      Official Document Viewer
-                    </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      ({isPdfFile(offerData.file) ? 'Embedded PDF' : isImageFile(offerData.file) ? 'High-Res Image' : 'Digital Document'})
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setIsFullscreen(!isFullscreen)}
-                      className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition text-xs font-medium inline-flex items-center gap-1"
-                      title={isFullscreen ? 'Exit Expanded View' : 'Expand Preview'}
-                    >
-                      {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-                      <span className="hidden sm:inline">{isFullscreen ? 'Standard' : 'Expand'}</span>
-                    </button>
-
-                    {offerData.file?.url && (
-                      <a
-                        href={offerData.file.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-lg transition"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Open in New Tab</span>
+                        <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>{offerData.company.phone}</span>
                       </a>
                     )}
                   </div>
-                </div>
-
-                {/* Embedded Document Frame / Image / Fallback */}
-                <div
-                  className={`relative rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-900/5 dark:bg-slate-950 overflow-hidden transition-all ${isFullscreen ? 'h-[85vh]' : 'min-h-[600px]'
-                    }`}
-                >
-                  {offerData.file?.url ? (
-                    isPdfFile(offerData.file) ? (
-                      /* PDF Embedded Iframe */
-                      <iframe
-                        src={offerData.file.url}
-                        className={`w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white ${isFullscreen ? 'h-[85vh]' : 'h-[600px]'
-                          }`}
-                        title="Offer Letter PDF Preview"
-                      />
-                    ) : isImageFile(offerData.file) ? (
-                      /* Image Document Preview */
-                      <div className="w-full h-full flex items-center justify-center p-4 overflow-auto bg-slate-900/5 dark:bg-slate-900/40">
-                        <img
-                          src={offerData.file.url}
-                          alt="Offer Document"
-                          className={`object-contain mx-auto rounded-xl shadow border border-slate-200 dark:border-slate-800 ${isFullscreen ? 'max-h-[80vh]' : 'max-h-[600px]'
-                            }`}
-                        />
-                      </div>
-                    ) : (
-                      /* Fallback view for other formats */
-                      <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center bg-white dark:bg-slate-900">
-                        <FileText className="w-16 h-16 text-indigo-500 mb-4" />
-                        <h4 className="text-lg font-bold text-slate-800 dark:text-slate-200 mb-1">
-                          Document Ready for Download
-                        </h4>
-                        <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mb-6">
-                          This file type ({offerData.file.format || 'document'}) is secured in our registry and can be opened directly or downloaded to your device.
-                        </p>
-                        <a
-                          href={offerData.file.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-2 px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm rounded-xl shadow-md transition"
-                        >
-                          <Download className="w-4 h-4" />
-                          <span>Open / Download Document</span>
-                        </a>
-                      </div>
-                    )
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-slate-400">
-                      No document URL attached to this record.
-                    </div>
-                  )}
-                </div>
-
-                {/* Document Bottom Footer Note */}
-                <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
-                    <span>
-                      Digital seal verified: 256-bit secure hash registered on issuing date.
-                    </span>
-                  </div>
-
-                  {offerData.file?.url && (
-                    <a
-                      href={offerData.file.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-medium text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
-                    >
-                      <span>Direct File Link</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
-                </div>
+                )}
               </div>
+            </div>
+          </div>
+
+          {/* Card 2: Clean Embedded Document Preview (No Download Links, No Filename) */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-800 p-4 sm:p-6">
+            <div className="relative rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 overflow-hidden min-h-[600px] flex flex-col">
+              {offerData.file?.url ? (
+                isPdfFile(offerData.file) ? (
+                  <iframe
+                    src={offerData.file.url}
+                    className="w-full h-[650px] rounded-xl border-0 bg-white"
+                    title="Offer Letter PDF Preview"
+                  />
+                ) : isImageFile(offerData.file) && !imageLoadFailed ? (
+                  <div className="w-full flex-1 flex items-center justify-center p-4 overflow-auto">
+                    <img
+                      src={offerData.file.url}
+                      alt="Offer Document"
+                      onError={() => setImageLoadFailed(true)}
+                      className="max-h-[650px] object-contain mx-auto rounded-xl shadow"
+                    />
+                  </div>
+                ) : (
+                  <div className="w-full flex-1 flex items-center justify-center p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                    Document preview is unavailable in this browser.
+                  </div>
+                )
+              ) : (
+                <div className="w-full flex-1 flex items-center justify-center p-8 text-sm text-slate-400">
+                  No document attached to this record.
+                </div>
+              )}
             </div>
           </div>
         </div>
